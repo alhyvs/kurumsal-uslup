@@ -155,16 +155,20 @@
 
   function oku(tamam) {
     var ileti = Office.context.mailbox.item, H = Office.CoercionType.Html;
+    if (!ileti.getSelectedDataAsync || !ileti.setSelectedDataAsync) return govdeOku();
     ileti.getSelectedDataAsync(H, function (r) {
       var v = r.status === "succeeded" ? r.value : null, html = v && v.sourceProperty !== "subject" ? v.data || "" : "";
       var t = html ? duzle(dugumMetni(htmlBelge(html).body)) : "";
       if (t) return tamam({ secim: true, html: html, metin: t });
+      govdeOku();
+    });
+    function govdeOku() {
       ileti.body.getAsync(H, function (g) {
         if (g.status !== "succeeded") return tamam(null);
         var a = govdeAyir(g.value);
         tamam({ secim: false, html: g.value, metin: a.metin, ayrik: a });
       });
-    });
+    }
   }
 
   function yaz(is, yeni) {
@@ -184,12 +188,52 @@
     });
   }
 
+  /* Sunucu ya da Outlook eskiyse iletiyi okuma izni gelmez; o zaman metin panele yapıştırılır, sonuç iletiye yazılır. */
+  function iletiOkunur() {
+    var b = Office.context.mailbox.item.body;
+    return !!(b.getAsync && b.setAsync);
+  }
+
+  function kutudanCalistir(anahtar) {
+    var metin = duzle(el("yapistir").value);
+    goster("yapistirKutu", true);
+    if (!metin) { el("yapistir").focus(); return durum("Metni iletiye değil aşağıdaki kutuya yapıştırıp düğmeye basın. Düzeltilmiş hâli imlecin olduğu yere yazılır."); }
+    if (metin.length > AZAMI) return durum("Metin çok uzun. Bölüm bölüm deneyin.", "uyari");
+    calisiyor = true; el("calistir").disabled = true;
+    durum("Metin düzeltiliyor…");
+    function ekle(yeni) {
+      Office.context.mailbox.item.body.setSelectedDataAsync(paragraflar(yeni), { coercionType: Office.CoercionType.Html }, function (r) {
+        if (r.status !== "succeeded") return bitti("Metin yazılamadı: " + (r.error && r.error.message), "hata");
+        goster("onay", false); el("yapistir").value = "";
+        el("eski").innerText = metin; goster("eskiKutu", true);
+        if (kunyeVar(yeni)) bitti("Metin iletiye yazıldı. İçinde karar künyesi var, göndermeden önce kararları kaynağından kontrol edin.", "uyari");
+        else bitti("Metin iletiye yazıldı.", "tamam");
+      });
+    }
+    gonder(anahtar, metin, ekle);
+  }
+
+  function gonder(anahtar, metin, uygula) {
+    duzelt(anahtar, metin, function (yeni) {
+      var f = sayiFarki(metin, yeni);
+      if (!f.length) return uygula(yeni);
+      bitti("Düzeltilen metinde sayılar asıl metinle tutmuyor. İletiye dokunulmadı.", "uyari");
+      el("fark").innerText = f.join("\n"); el("oneri").innerText = yeni;
+      goster("onay", true);
+      el("uygula").onclick = function () { uygula(yeni); };
+    }, function (m, anahtarSorunu) {
+      if (anahtarSorunu) goster("anahtarKutu", true);
+      bitti(m, "hata");
+    });
+  }
+
   function calistir() {
     var anahtar = Office.context.roamingSettings.get("anahtar");
     if (calisiyor) return;
     goster("onay", false); goster("eskiKutu", false);
     if (!anahtar) { goster("anahtarKutu", true); return durum("Önce API anahtarını girin. Bir kez girmeniz yeterli."); }
     goster("anahtarKutu", false);
+    if (!iletiOkunur()) return kutudanCalistir(anahtar);
     calisiyor = true; el("calistir").disabled = true;
     durum("Metin düzeltiliyor…");
     Office.context.mailbox.item.body.getTypeAsync(function (r) {
@@ -200,17 +244,7 @@
         if (is.metin.length > AZAMI) return bitti("Metin çok uzun. Bölüm bölüm seçerek deneyin.", "uyari");
         if (is.secim && (tabloVar(is.html) || resimVar(is.html))) return bitti("Seçimde tablo veya resim var, kaybolmasın diye dokunulmadı. Yalnızca yazıyı seçin.", "uyari");
         if (!is.secim && (resimVar(is.html) || yazilandaTablo(is.ayrik))) return bitti("İletide resim veya tablo var (imzadaki logo dahil). Düzeltilecek yazıyı fareyle seçip düğmeye yeniden basın.", "uyari");
-        duzelt(anahtar, is.metin, function (yeni) {
-          var f = sayiFarki(is.metin, yeni);
-          if (!f.length) return yaz(is, yeni);
-          bitti("Düzeltilen metinde sayılar asıl metinle tutmuyor. İletiye dokunulmadı.", "uyari");
-          el("fark").innerText = f.join("\n"); el("oneri").innerText = yeni;
-          goster("onay", true);
-          el("uygula").onclick = function () { yaz(is, yeni); };
-        }, function (m, anahtarSorunu) {
-          if (anahtarSorunu) goster("anahtarKutu", true);
-          bitti(m, "hata");
-        });
+        gonder(anahtar, is.metin, function (yeni) { yaz(is, yeni); });
       });
     });
   }
